@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rotation tracker</title>
+<meta name="claude:search" content="A turn rotation tracker. Add names, mark people absent, and record each finished turn. Skipped people are owed the turn and take it first when they return. A turn-taking or duty roster tool with undo.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef3f1;--panel:#fff;--ink:#14302b;--mute:#546c66;--line:#c9d8d3;--turn:#0b6e5c;--on:#fff;--owe:#a3420e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1f1c;--panel:#18302b;--ink:#e6f2ee;--mute:#9bb8b0;--line:#2d4a43;--turn:#5fd3b5;--on:#06251e;--owe:#ffac77}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1f1c;--panel:#18302b;--ink:#e6f2ee;--mute:#9bb8b0;--line:#2d4a43;--turn:#5fd3b5;--on:#06251e;--owe:#ffac77}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1.25rem}
+h1{font-size:1rem;margin:0 0 .75rem}
+#now{background:var(--turn);color:var(--on);border-radius:1.25rem;padding:1.5rem}
+#who{font-size:clamp(2.2rem,11vw,3.5rem);line-height:1.05;font-weight:700;overflow-wrap:anywhere}
+#why{margin:.4rem 0 1rem}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:.6rem;padding:.5rem .8rem;background:var(--panel)}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
+#done{color:var(--ink);font-weight:700;border:0}
+ul{list-style:none;padding:0;margin:1rem 0}
+li{display:flex;gap:.5rem;align-items:center;padding:.6rem 0;border-bottom:1px solid var(--line)}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+small{display:block;color:var(--mute)}small.owe{color:var(--owe);font-weight:700}
+li.away b{color:var(--mute);text-decoration:line-through}
+form{display:flex;gap:.5rem}input{flex:1;min-width:0}
+#undo{margin-top:1rem}
+[hidden]{display:none!important}
+h2{font-size:1.1rem;margin:1.5rem 0 0}
+button{min-height:2.75rem}
+#now p{margin:0}#who{margin:.1rem 0}#now #why{margin-bottom:1rem}
+#acts{display:grid;gap:.5rem}
+#done{background:#fff;color:#08483b;font-size:1.15rem;padding:.9rem}
+#absent{background:transparent;color:var(--on);border-color:currentColor}
+#now #next{margin-top:.9rem}
+#msg{min-height:1.5rem;margin:.6rem 0 0;font-weight:700}
+.hint{margin:0;color:var(--mute)}
+.state{min-width:5.5rem;font-weight:700;border-color:var(--turn);color:var(--turn)}
+li.away .state{border-color:var(--owe);color:var(--owe)}
+.x{border:0;background:transparent;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>Rotation tracker</h1>
+<section id="now" aria-live="polite"><p id="label">Now it’s</p><div id="who"></div><p id="why"></p>
+<div id="acts"><button id="done">✓ Done, next person</button><button id="absent">Absent, skip for now</button></div>
+<p id="next"></p></section>
+<p id="msg" role="status"></p>
+<h2>People</h2>
+<p class="hint" id="hint">Tap Here or Away to change who is present.</p>
+<ul id="list"></ul>
+<form id="add"><input id="name" placeholder="Type a name" aria-label="Name" maxlength="40" required><button>Add person</button></form>
+<button id="undo">↶ Undo last tap</button>
+</main>
+<script>
+const KEY='rotation-v1';
+let s={people:[],ptr:0,queue:[],n:0}, past=[];
+try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&v.people)s=v}catch(e){}
+const $=id=>document.getElementById(id);
+const person=id=>s.people.find(p=>p.id===id);
+function current(){
+  const owed=s.queue.find(id=>!person(id).away);
+  if(owed!==undefined)return{p:person(owed),makeup:true};
+  const skipped=[];
+  for(let k=0;k<s.people.length;k++){
+    const i=(s.ptr+k)%s.people.length,p=s.people[i];
+    if(!p.away)return{p,i,skipped};
+    skipped.push(p.id);
+  }
+  return null;
+}
+function change(fn){past.push(JSON.stringify(s));if(past.length>50)past.shift();fn();save()}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}draw()}
+function finish(){const c=current();
+  if(c.makeup)s.queue.splice(s.queue.indexOf(c.p.id),1);
+  else{s.queue.push(...c.skipped);s.ptr=(c.i+1)%s.people.length}
+}
+function upNext(){const keep=JSON.stringify(s);finish();const c=current();s=JSON.parse(keep);return c&&c.p.name}
+function say(t){$('msg').textContent=t}
+function draw(){
+  const c=current();
+  $('label').hidden=$('acts').hidden=$('next').hidden=!c;
+  $('hint').hidden=!s.people.length;
+  if(c)$('next').textContent='After this: '+upNext();
+  $('who').textContent=c?c.p.name:s.people.length?'Everyone is away':'Add your people';
+  $('why').textContent=!c?(s.people.length?'Mark someone present to continue.':'Enter names below in the order they take turns.'):c.makeup?'Making up a missed turn':c.skipped.length?'Covering while '+c.skipped.map(i=>person(i).name).join(', ')+(c.skipped.length>1?' are':' is')+' away':'Regular turn';
+  $('undo').disabled=!past.length;
+  $('list').replaceChildren(...s.people.map((p,i)=>{
+    const li=document.createElement('li'),d=document.createElement('div'),b=document.createElement('b'),t=document.createElement('small');
+    if(p.away)li.className='away';
+    b.textContent=p.name;
+    const owed=s.queue.filter(x=>x===p.id).length;
+    if(owed)t.className='owe';
+    t.textContent=owed?'Has '+owed+' missed turn'+(owed>1?'s':'')+' to make up':'';
+    d.append(b,t);
+    const a=document.createElement('button'),r=document.createElement('button');
+    a.textContent=p.away?'Away':'Here';a.className='state';a.setAttribute('aria-label',p.name+' is '+a.textContent+', tap to change');
+    a.onclick=()=>{change(()=>p.away=!p.away);say(p.name+(p.away?' is marked away.':' is back.'))};
+    r.textContent='✕';r.className='x';r.setAttribute('aria-label','Remove '+p.name);
+    r.onclick=()=>say(p.name+' was removed. Undo brings them back.')||change(()=>{s.people.splice(i,1);s.queue=s.queue.filter(x=>x!==p.id);if(i<s.ptr)s.ptr--;if(s.ptr>=s.people.length)s.ptr=0});
+    li.append(d,a,r);return li;
+  }));
+}
+$('done').onclick=()=>{const c=current();if(!c)return;change(finish);say(c.p.name+'’s turn is recorded.')};
+$('absent').onclick=()=>{const c=current();if(!c)return;change(()=>c.p.away=true);say(c.p.name+' is skipped and will get the turn on return.')};
+$('add').onsubmit=e=>{e.preventDefault();const name=$('name').value.trim();if(!name)return;
+  change(()=>{
+    s.people.push({id:++s.n,name,away:false});
+  });$('name').value=''};
+$('undo').onclick=()=>{if(past.length){s=JSON.parse(past.pop());say('Undone.');save()}};
+draw();
+</script>
+</body>
+</html>
